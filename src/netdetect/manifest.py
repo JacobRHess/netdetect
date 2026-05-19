@@ -159,8 +159,9 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
             fx_ctx = f"{ctx}.fixtures[{fx_index}]"
             if not isinstance(fx, dict):
                 raise ManifestError(f"{fx_ctx}: each fixture must be a mapping")
+            raw_expect = _require_str(fx, "expect", fx_ctx)
             try:
-                expect = Expect(_require_str(fx, "expect", fx_ctx))
+                expect = Expect(raw_expect)
             except ValueError as exc:
                 raise ManifestError(f"{fx_ctx}: expect must be 'alert' or 'clean'") from exc
             pcap = _contained_path(root, _require(fx, "pcap", fx_ctx), f"{fx_ctx}.pcap")

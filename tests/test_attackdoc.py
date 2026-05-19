@@ -20,6 +20,13 @@ def test_committed_attack_doc_matches_generator():
     )
 
 
+def test_main_prints_render_to_stdout(capsys):
+    from netdetect.attackdoc import main, render
+
+    assert main() == 0
+    assert capsys.readouterr().out == render(ROOT)
+
+
 def test_render_refuses_unmapped_technique(tmp_path):
     (tmp_path / "r.rules").write_text("alert ip any any -> any any (sid:1;)\n")
     (tmp_path / "f.pcap").write_bytes(b"\xd4\xc3\xb2\xa1")

@@ -34,6 +34,11 @@ from typing import Protocol, runtime_checkable
 
 _RUN_TIMEOUT_SECONDS = 120
 
+# Hard cap on how much output we will read from a single engine run. A capture
+# that produces gigabytes of alerts is itself a failure mode; we would rather
+# raise loudly than try to load it all into memory.
+_MAX_OUTPUT_BYTES = 50 * 1024 * 1024
+
 _SURICATA_DEFAULT_BIN = "suricata"
 _ZEEK_DEFAULT_BIN = "zeek"
 
@@ -75,8 +80,13 @@ class Engine(Protocol):
 def _spawn(
     binary: str, argv: list[str], timeout: int, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    # argv is always a list (no shell), the binary is resolved by the caller
+    # or honoured from an NETDETECT_*_BIN env var, and the only "input" is a
+    # path to a pcap/rule file the manifest already confined to the repo.
+    # S603 / S607 are the right defaults to enforce elsewhere; here they are
+    # the entire reason this module exists.
     try:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             argv,
             capture_output=True,
             text=True,
@@ -88,6 +98,14 @@ def _spawn(
         raise EngineError(f"{binary!r} not found on PATH") from exc
     except subprocess.TimeoutExpired as exc:
         raise EngineError(f"{binary!r} exceeded {timeout}s") from exc
+
+
+def _read_bounded(path: Path) -> str:
+    """Read a file, but raise if it would consume more memory than we'll allow."""
+    size = path.stat().st_size
+    if size > _MAX_OUTPUT_BYTES:
+        raise EngineError(f"{path.name} is {size} bytes, exceeds cap of {_MAX_OUTPUT_BYTES}")
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 class SuricataEngine:
@@ -153,7 +171,7 @@ class SuricataEngine:
         """
         haystack = stderr
         if log.is_file():
-            haystack += "\n" + log.read_text(encoding="utf-8", errors="replace")
+            haystack += "\n" + _read_bounded(log)
         match = _RULES_LOADED_RE.search(haystack)
         if match is None:
             return  # Unknown Suricata wording: do not risk a false failure.
@@ -169,7 +187,7 @@ class SuricataEngine:
         if not eve.is_file():
             raise EngineError(f"expected {eve} was not written")
         signals: set[str] = set()
-        for raw in eve.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw in _read_bounded(eve).splitlines():
             line = raw.strip()
             if not line:
                 continue
@@ -224,7 +242,7 @@ class ZeekEngine:
             return ReplayResult(signals=frozenset())
         signals: set[str] = set()
         note_col: int | None = None
-        for raw in notice_log.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw in _read_bounded(notice_log).splitlines():
             line = raw.rstrip("\n")
             if line.startswith("#fields"):
                 fields = line.split("\t")[1:]

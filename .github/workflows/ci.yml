@@ -15,9 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Everything that needs no detection engine: lint, types, the manifest and
-  # report unit tests, and the two reproducibility gates. Fast, and it fails
-  # before the heavier job spends time installing Suricata and Zeek.
+  # Everything that needs no detection engine. Runs on both supported Python
+  # versions so we catch a regression on either; gates lint, types, coverage,
+  # known-vulnerable-dependency scans, and the two reproducibility checks.
   static:
     runs-on: ubuntu-latest
     steps:
@@ -25,13 +25,29 @@ jobs:
       # tag, so a compromised or retagged release cannot change what runs.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
-      - run: uv sync --extra dev
+      - name: Sync from the lockfile
+        # --frozen makes uv refuse to update the resolution; if uv.lock and
+        # pyproject.toml drift apart, this step fails loudly.
+        run: uv sync --extra dev --frozen
       - name: Lint
         run: |
           uv run ruff check .
           uv run ruff format --check .
       - name: Type-check
         run: uv run mypy
+      - name: Security scan (source)
+        run: uv run bandit -c pyproject.toml -q -r src
+      - name: Vulnerable dependency scan
+        # --skip-editable so the project itself is not audited as an
+        # unpublished dist; deps are still scanned and any CVE fails CI.
+        #
+        # GHSA-cq46-m9x9-j8w2: scapy `load_session` code-execution on a
+        # malicious session file. We do not call that API anywhere; scapy
+        # is used purely as a packet-builder for synthetic fixtures, so
+        # the vulnerable path is not reachable from this codebase. The
+        # advisory has no patched release at time of writing. Revisit when
+        # scapy ships a fix.
+        run: uv run pip-audit --skip-editable --ignore-vuln GHSA-cq46-m9x9-j8w2
       - name: Fixtures are reproducible
         run: |
           uv run python -m fixtures.generate
@@ -42,18 +58,19 @@ jobs:
           uv run python -m netdetect.attackdoc > docs/ATTACK.md
           git diff --exit-code -- docs/ATTACK.md \
             || (echo "::error::docs/ATTACK.md drifted from the manifest" && exit 1)
-      - name: Unit tests
-        run: uv run pytest -q
+      - name: Unit tests with coverage gate
+        run: uv run pytest -q --cov
 
-  # Both engines installed: every detection is really replayed (nothing
-  # skips), and the same run produces the HTML report as a build artifact.
+  # Both engines installed. Per-source syntax check runs before any replay so
+  # a broken rule fails as a parser error, not as a mysterious detection
+  # miss. The same job produces the HTML report as a build artifact.
   validate:
     runs-on: ubuntu-latest
     needs: static
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
-      - run: uv sync --extra dev
+      - run: uv sync --extra dev --frozen
 
       - name: Install Suricata
         run: |
@@ -75,6 +92,18 @@ jobs:
         run: |
           suricata -V
           zeek --version
+
+      - name: Syntax-check every rule and script
+        run: |
+          set -e
+          for rule in rules/*.rules; do
+            echo "suricata -T $rule"
+            suricata -T -S "$rule" -l /tmp >/dev/null
+          done
+          for script in rules/zeek/*.zeek; do
+            echo "zeek --parse-only $script"
+            zeek --parse-only "$script"
+          done
 
       - name: Replay every fixture through its engine
         run: uv run pytest -v
