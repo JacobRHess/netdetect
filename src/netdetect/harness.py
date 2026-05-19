@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from netdetect.engine import ReplayResult, SuricataEngine
+from netdetect.engine import Engine, ReplayResult
 from netdetect.manifest import Detection, Expect, Fixture
 
 
@@ -25,7 +25,7 @@ class Verdict:
     detail: str
 
 
-def evaluate(detection: Detection, fixture: Fixture, engine: SuricataEngine) -> Verdict:
+def evaluate(detection: Detection, fixture: Fixture, engine: Engine) -> Verdict:
     result: ReplayResult = engine.replay(fixture.pcap, detection.rule_file)
     fired = result.fired(detection.sid)
 

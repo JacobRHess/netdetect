@@ -5,11 +5,22 @@ on:
     branches: [main]
   pull_request:
 
+# Least privilege: this workflow only ever reads the repo.
+permissions:
+  contents: read
+
+# A newer push to the same ref makes an in-flight run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Third-party actions are pinned to a full commit SHA, not a moving
+      # tag, so a compromised or retagged release cannot change what runs.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install Suricata
         run: |
@@ -18,7 +29,7 @@ jobs:
           suricata -V
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
 
       - name: Sync dependencies
         # uv reads .python-version and fetches 3.12 if the runner lacks it.
@@ -29,11 +40,20 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
+      - name: Type-check
+        run: uv run mypy
+
       - name: Fixtures are reproducible
         run: |
           uv run python -m fixtures.generate
           git diff --exit-code -- fixtures/pcaps \
             || (echo "::error::fixtures drifted from generate.py" && exit 1)
+
+      - name: ATT&CK doc is generated, not hand-edited
+        run: |
+          uv run python -m netdetect.attackdoc > docs/ATTACK.md
+          git diff --exit-code -- docs/ATTACK.md \
+            || (echo "::error::docs/ATTACK.md drifted from the manifest" && exit 1)
 
       - name: Replay every fixture through Suricata
         run: uv run pytest -v

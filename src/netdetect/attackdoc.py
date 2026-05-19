@@ -38,10 +38,17 @@ def render(root: Path) -> str:
         "| Technique | Name | Detection | sid |",
         "|-----------|------|-----------|-----|",
     ]
+    missing = sorted(
+        {t for det in manifest.detections for t in det.attack if t not in TECHNIQUE_NAMES}
+    )
+    if missing:
+        raise KeyError(
+            f"no ATT&CK name on file for {missing}; add them to TECHNIQUE_NAMES "
+            f"so the table cannot ship a blank cell"
+        )
     for det in manifest.detections:
         for technique in det.attack:
-            name = TECHNIQUE_NAMES.get(technique, "(name not on file)")
-            lines.append(f"| {technique} | {name} | {det.id} | {det.sid} |")
+            lines.append(f"| {technique} | {TECHNIQUE_NAMES[technique]} | {det.id} | {det.sid} |")
     return "\n".join(lines) + "\n"
 
 
