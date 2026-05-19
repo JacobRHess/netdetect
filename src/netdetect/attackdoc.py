@@ -35,8 +35,8 @@ def render(root: Path) -> str:
         "uv run python -m netdetect.attackdoc > docs/ATTACK.md",
         "```",
         "",
-        "| Technique | Name | Detection | sid |",
-        "|-----------|------|-----------|-----|",
+        "| Technique | Name | Detection | Engine | Signal |",
+        "|-----------|------|-----------|--------|--------|",
     ]
     missing = sorted(
         {t for det in manifest.detections for t in det.attack if t not in TECHNIQUE_NAMES}
@@ -48,7 +48,10 @@ def render(root: Path) -> str:
         )
     for det in manifest.detections:
         for technique in det.attack:
-            lines.append(f"| {technique} | {TECHNIQUE_NAMES[technique]} | {det.id} | {det.sid} |")
+            lines.append(
+                f"| {technique} | {TECHNIQUE_NAMES[technique]} | {det.id} "
+                f"| {det.engine} | {det.signal} |"
+            )
     return "\n".join(lines) + "\n"
 
 

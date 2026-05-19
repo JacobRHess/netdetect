@@ -36,3 +36,15 @@ detections:
         expect: alert
       - pcap: fixtures/pcaps/icmp_tunnel.benign.pcap
         expect: clean
+
+  - id: periodic-beaconing
+    title: Periodic C2 check-in detected from connection-timing regularity
+    engine: zeek
+    script: rules/zeek/beaconing.zeek
+    notice: NetDetect::Beaconing
+    attack: [T1071.001]
+    fixtures:
+      - pcap: fixtures/pcaps/beaconing.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/beaconing.benign.pcap
+        expect: clean

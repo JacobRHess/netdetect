@@ -274,6 +274,68 @@ def icmp_tunnel_benign() -> list:
     return _stamp([pkt])
 
 
+def _tcp_connection(dst_ip: str, sport: int, isn_c: int, isn_s: int, start: float) -> list:
+    """A minimal open-and-close TCP connection Zeek will log as one conn.
+
+    Timestamps are anchored at ``start`` with fixed sub-second offsets, so the
+    only thing that varies between a beacon's connections is ``start`` itself.
+    """
+    flags_seq = [
+        ("S", isn_c, 0, 0.000),
+        ("SA", isn_s, isn_c + 1, 0.001),
+        ("A", isn_c + 1, isn_s + 1, 0.002),
+        ("FA", isn_c + 1, isn_s + 1, 0.050),
+        ("FA", isn_s + 1, isn_c + 2, 0.051),
+        ("A", isn_c + 2, isn_s + 2, 0.052),
+    ]
+    packets = []
+    for ip_id, (flags, seq, ack, offset) in enumerate(flags_seq, start=1):
+        from_client = flags in ("S", "A", "FA") and ip_id in (1, 3, 4, 6)
+        if from_client:
+            eth, src, dst, sp, dp = _l2_client(), CLIENT_IP, dst_ip, sport, 443
+        else:
+            eth, src, dst, sp, dp = _l2_server(), dst_ip, CLIENT_IP, 443, sport
+        pkt = (
+            eth
+            / IP(src=src, dst=dst, id=ip_id, ttl=64)
+            / TCP(sport=sp, dport=dp, flags=flags, seq=seq, ack=ack, window=64240)
+        )
+        pkt.time = start + offset
+        packets.append(pkt)
+    return packets
+
+
+def beaconing_alert() -> list:
+    """Ten check-ins to one host, exactly 30s apart: textbook beacon."""
+    packets: list = []
+    for k in range(10):
+        packets += _tcp_connection(
+            dst_ip=SERVER_IP,
+            sport=41000 + k,
+            isn_c=100_000 + k * 1000,
+            isn_s=500_000 + k * 1000,
+            start=T0 + k * 30.0,
+        )
+    return packets
+
+
+def beaconing_benign() -> list:
+    """A handful of one-off connections to different hosts at human,
+    irregular times. No source/destination pair recurs, so the detector
+    never has enough samples to call anything periodic."""
+    offsets = [0.0, 17.0, 53.0, 122.0, 310.0]
+    packets: list = []
+    for k, off in enumerate(offsets):
+        packets += _tcp_connection(
+            dst_ip=f"203.0.113.{21 + k}",
+            sport=42000 + k,
+            isn_c=200_000 + k * 1000,
+            isn_s=600_000 + k * 1000,
+            start=T0 + off,
+        )
+    return packets
+
+
 FIXTURES = {
     "dns_tunneling.alert.pcap": dns_tunneling_alert,
     "dns_tunneling.benign.pcap": dns_tunneling_benign,
@@ -281,6 +343,8 @@ FIXTURES = {
     "cobaltstrike_http.benign.pcap": cobaltstrike_http_benign,
     "icmp_tunnel.alert.pcap": icmp_tunnel_alert,
     "icmp_tunnel.benign.pcap": icmp_tunnel_benign,
+    "beaconing.alert.pcap": beaconing_alert,
+    "beaconing.benign.pcap": beaconing_benign,
 }
 
 

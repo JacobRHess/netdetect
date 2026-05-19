@@ -1,21 +1,23 @@
-"""Run a PCAP through Suricata with one isolated ruleset and read back alerts.
+"""Replay a PCAP through a detection engine and report which signals fired.
 
-Design notes that matter for review:
+Two engines, one boundary. Suricata matches signatures and reports them by
+sid. Zeek runs a script and reports `NOTICE`s by note name. The harness only
+ever sees `Engine.replay(pcap, source) -> ReplayResult`, and a result is just
+a set of opaque signal strings, so neither the harness nor the tests know or
+care which engine ran.
 
-* Subprocesses are always argument lists. There is no shell anywhere, so a
-  hostile filename cannot turn into a command.
-* Suricata runs against a private temp directory, never the repo, so a replay
-  cannot clobber tracked files and concurrent cases cannot race on eve.json.
-* The run is wall-clock bounded. A pcap that wedges the parser fails the case
-  instead of hanging CI forever.
-* A rule that fails to load is reported as a rule error, not as a silent
-  "the detection did not fire". That distinction is the whole point of a
-  validation harness.
-* eve.json is parsed line by line and bad lines are skipped. We never trust the
-  tool to emit perfectly clean JSON for every record.
+Things that matter for review:
 
-`Engine` is the boundary the harness and tests depend on. A second engine
-(Zeek) implements the same protocol and nothing else changes.
+* Subprocesses are argument lists. No shell, anywhere. A hostile filename
+  cannot become a command.
+* Each engine runs in a private temp directory, never the repo, so a replay
+  cannot clobber tracked files and parallel cases cannot race on output.
+* Runs are wall-clock bounded. A capture that wedges a parser fails the case
+  instead of hanging CI.
+* A ruleset/script that fails to load is raised as a load error, not left to
+  look like a detection that simply did not fire.
+* Output is parsed defensively. We never assume a tool emits perfectly clean
+  lines for every record.
 """
 
 from __future__ import annotations
@@ -30,12 +32,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-_DEFAULT_BIN = "suricata"
 _RUN_TIMEOUT_SECONDS = 120
 
-# Suricata logs e.g. "1 rule files processed. 1 rules successfully loaded, 0
-# rules failed". Wording has been stable for years, but if a version changes
-# it the check degrades to a no-op rather than false-failing a good run.
+_SURICATA_DEFAULT_BIN = "suricata"
+_ZEEK_DEFAULT_BIN = "zeek"
+
+# Suricata logs "... N rules successfully loaded, M rules failed". Wording has
+# been stable for years; if a version changes it the guard degrades to a
+# no-op rather than false-failing a good run.
 _RULES_LOADED_RE = re.compile(r"(\d+)\s+rules successfully loaded,\s+(\d+)\s+rules failed")
 
 
@@ -45,27 +49,54 @@ class EngineError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class ReplayResult:
-    """What a single PCAP replay produced."""
+    """The set of signals an engine raised for one capture.
 
-    alert_sids: frozenset[int]
-    alert_count: int
+    A signal is an opaque string: a Suricata sid rendered as text, or a Zeek
+    note name. The harness compares it to the signal the manifest expects.
+    """
 
-    def fired(self, sid: int) -> bool:
-        return sid in self.alert_sids
+    signals: frozenset[str]
+
+    def fired(self, signal: str) -> bool:
+        return signal in self.signals
 
 
 @runtime_checkable
 class Engine(Protocol):
-    """Anything that can replay a capture against a ruleset and report alerts."""
+    """Anything that can replay a capture against a source and report signals."""
 
-    def replay(self, pcap: Path, rules: Path) -> ReplayResult: ...
+    name: str
+
+    def replay(self, pcap: Path, source: Path) -> ReplayResult: ...
+
+    def version(self) -> str: ...
+
+
+def _spawn(
+    binary: str, argv: list[str], timeout: int, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=cwd,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise EngineError(f"{binary!r} not found on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise EngineError(f"{binary!r} exceeded {timeout}s") from exc
 
 
 class SuricataEngine:
     """Thin, deterministic wrapper around `suricata -r`."""
 
+    name = "suricata"
+
     def __init__(self, binary: str | None = None, config: str | None = None) -> None:
-        self.binary = binary or os.environ.get("NETDETECT_SURICATA_BIN", _DEFAULT_BIN)
+        self.binary = binary or os.environ.get("NETDETECT_SURICATA_BIN", _SURICATA_DEFAULT_BIN)
         # An explicit config is optional. With none, Suricata uses its packaged
         # default, which already enables eve.json. Pinning rules with -S keeps
         # the run isolated regardless of what that default ships with.
@@ -73,25 +104,24 @@ class SuricataEngine:
 
     @classmethod
     def available(cls, binary: str | None = None) -> bool:
-        name = binary or os.environ.get("NETDETECT_SURICATA_BIN", _DEFAULT_BIN)
+        name = binary or os.environ.get("NETDETECT_SURICATA_BIN", _SURICATA_DEFAULT_BIN)
         return shutil.which(name) is not None
 
     def version(self) -> str:
-        proc = self._spawn([self.binary, "-V"], timeout=15)
+        proc = _spawn(self.binary, [self.binary, "-V"], timeout=15)
         return proc.stdout.strip() or proc.stderr.strip()
 
-    def replay(self, pcap: Path, rules: Path) -> ReplayResult:
+    def replay(self, pcap: Path, source: Path) -> ReplayResult:
         pcap = pcap.resolve(strict=True)
-        rules = rules.resolve(strict=True)
-
-        with tempfile.TemporaryDirectory(prefix="netdetect-") as workdir:
+        source = source.resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix="netdetect-suri-") as workdir:
             out = Path(workdir)
             argv = [
                 self.binary,
                 "-r",
                 str(pcap),
                 "-S",
-                str(rules),
+                str(source),
                 "-l",
                 str(out),
                 "--runmode",
@@ -104,9 +134,7 @@ class SuricataEngine:
             if self.config:
                 argv += ["-c", self.config]
 
-            proc = self._spawn(argv, timeout=_RUN_TIMEOUT_SECONDS, cwd=out)
-            # Suricata returns non-zero for genuine startup failures (bad
-            # config, unreadable pcap). A clean replay with zero alerts is 0.
+            proc = _spawn(self.binary, argv, timeout=_RUN_TIMEOUT_SECONDS, cwd=out)
             if proc.returncode != 0:
                 raise EngineError(
                     f"suricata exited {proc.returncode} for {pcap.name}\n"
@@ -114,23 +142,6 @@ class SuricataEngine:
                 )
             self._assert_rules_loaded(out / "suricata.log", proc.stderr)
             return self._parse_eve(out / "eve.json")
-
-    def _spawn(
-        self, argv: list[str], timeout: int, cwd: Path | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        try:
-            return subprocess.run(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                cwd=cwd,
-                check=False,
-            )
-        except FileNotFoundError as exc:
-            raise EngineError(f"suricata binary {self.binary!r} not found on PATH") from exc
-        except subprocess.TimeoutExpired as exc:
-            raise EngineError(f"suricata exceeded {timeout}s on {' '.join(argv)}") from exc
 
     @staticmethod
     def _assert_rules_loaded(log: Path, stderr: str) -> None:
@@ -156,12 +167,8 @@ class SuricataEngine:
     @staticmethod
     def _parse_eve(eve: Path) -> ReplayResult:
         if not eve.is_file():
-            # No eve.json means Suricata never produced output. For a run that
-            # exited cleanly that is a real failure, not "zero alerts".
             raise EngineError(f"expected {eve} was not written")
-
-        sids: set[int] = set()
-        count = 0
+        signals: set[str] = set()
         for raw in eve.read_text(encoding="utf-8", errors="replace").splitlines():
             line = raw.strip()
             if not line:
@@ -175,6 +182,59 @@ class SuricataEngine:
             alert = record.get("alert")
             sid = alert.get("signature_id") if isinstance(alert, dict) else None
             if isinstance(sid, int):
-                sids.add(sid)
-                count += 1
-        return ReplayResult(alert_sids=frozenset(sids), alert_count=count)
+                signals.add(str(sid))
+        return ReplayResult(signals=frozenset(signals))
+
+
+class ZeekEngine:
+    """Run a Zeek script over a PCAP and read back raised notices."""
+
+    name = "zeek"
+
+    def __init__(self, binary: str | None = None) -> None:
+        self.binary = binary or os.environ.get("NETDETECT_ZEEK_BIN", _ZEEK_DEFAULT_BIN)
+
+    @classmethod
+    def available(cls, binary: str | None = None) -> bool:
+        name = binary or os.environ.get("NETDETECT_ZEEK_BIN", _ZEEK_DEFAULT_BIN)
+        return shutil.which(name) is not None
+
+    def version(self) -> str:
+        proc = _spawn(self.binary, [self.binary, "--version"], timeout=15)
+        return proc.stdout.strip() or proc.stderr.strip()
+
+    def replay(self, pcap: Path, source: Path) -> ReplayResult:
+        pcap = pcap.resolve(strict=True)
+        source = source.resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix="netdetect-zeek-") as workdir:
+            out = Path(workdir)
+            argv = [self.binary, "-r", str(pcap), str(source)]
+            proc = _spawn(self.binary, argv, timeout=_RUN_TIMEOUT_SECONDS, cwd=out)
+            if proc.returncode != 0:
+                raise EngineError(
+                    f"zeek exited {proc.returncode} for {pcap.name}\n{proc.stderr.strip()[-2000:]}"
+                )
+            # No notice.log means no notice fired. For a clean exit that is a
+            # legitimately empty result, not a failure.
+            return self._parse_notices(out / "notice.log")
+
+    @staticmethod
+    def _parse_notices(notice_log: Path) -> ReplayResult:
+        if not notice_log.is_file():
+            return ReplayResult(signals=frozenset())
+        signals: set[str] = set()
+        note_col: int | None = None
+        for raw in notice_log.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.rstrip("\n")
+            if line.startswith("#fields"):
+                fields = line.split("\t")[1:]
+                note_col = fields.index("note") if "note" in fields else None
+                continue
+            if line.startswith("#") or not line:
+                continue
+            if note_col is None:
+                continue
+            columns = line.split("\t")
+            if note_col < len(columns):
+                signals.add(columns[note_col])
+        return ReplayResult(signals=frozenset(signals))

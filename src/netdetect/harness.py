@@ -1,11 +1,11 @@
 """Turn one (detection, fixture) pair into a verdict.
 
-The contract is deliberately strict:
+The contract is deliberately strict and engine-agnostic:
 
-* An `alert` fixture must make exactly the detection's own sid fire. Another
-  rule firing instead does not count as a pass.
-* A `clean` fixture must not make the detection's sid fire at all. This is the
-  half people skip, and it is the half that catches a rule that "works" only
+* An `alert` fixture must make exactly the detection's own signal fire.
+  Another signal firing instead does not count as a pass.
+* A `clean` fixture must not make that signal fire at all. This is the half
+  people skip, and it is the half that catches a detection that "works" only
   because it matches everything.
 """
 
@@ -26,23 +26,23 @@ class Verdict:
 
 
 def evaluate(detection: Detection, fixture: Fixture, engine: Engine) -> Verdict:
-    result: ReplayResult = engine.replay(fixture.pcap, detection.rule_file)
-    fired = result.fired(detection.sid)
+    result: ReplayResult = engine.replay(fixture.pcap, detection.source)
+    fired = result.fired(detection.signal)
 
     if fixture.expect is Expect.ALERT:
         passed = fired
         detail = (
-            f"sid {detection.sid} fired as required"
+            f"signal {detection.signal} fired as required"
             if passed
-            else f"sid {detection.sid} did not fire (alerts seen: "
-            f"{sorted(result.alert_sids) or 'none'})"
+            else f"signal {detection.signal} did not fire (saw: "
+            f"{sorted(result.signals) or 'nothing'})"
         )
     else:
         passed = not fired
         detail = (
-            f"sid {detection.sid} stayed quiet on benign traffic"
+            f"signal {detection.signal} stayed quiet on benign traffic"
             if passed
-            else f"sid {detection.sid} fired on traffic that must not alert"
+            else f"signal {detection.signal} fired on traffic that must not alert"
         )
 
     return Verdict(
