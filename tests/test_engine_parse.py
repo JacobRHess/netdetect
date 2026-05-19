@@ -1,6 +1,6 @@
-"""Engine internals that do not need Suricata: eve.json parsing and the
-rule-load guard. These run everywhere and pin down the logic the live replay
-depends on.
+"""Engine internals that need no external tool: eve.json parsing, the
+rule-load guard, and Zeek notice.log parsing. These run everywhere and pin
+down the logic the live replays depend on.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from netdetect.engine import EngineError, SuricataEngine
+from netdetect.engine import EngineError, SuricataEngine, ZeekEngine
 
 ALERT = {"event_type": "alert", "alert": {"signature_id": 9000001}}
 ALERT_DUP = {"event_type": "alert", "alert": {"signature_id": 9000001}}
@@ -28,10 +28,9 @@ def _write_eve(path: Path, records: list) -> Path:
 def test_parse_eve_collects_alert_sids_and_skips_noise(tmp_path):
     eve = _write_eve(tmp_path / "eve.json", [FLOW, ALERT, ALERT_OTHER, ALERT_DUP])
     result = SuricataEngine._parse_eve(eve)
-    assert result.alert_sids == frozenset({9000001, 42})
-    assert result.alert_count == 3
-    assert result.fired(9000001)
-    assert not result.fired(99)
+    assert result.signals == frozenset({"9000001", "42"})
+    assert result.fired("9000001")
+    assert not result.fired("99")
 
 
 def test_parse_eve_missing_file_is_an_error(tmp_path):
@@ -63,3 +62,26 @@ def test_rules_loaded_guard_is_noop_on_unknown_wording(tmp_path):
     # A future Suricata that phrases this differently must not false-fail a
     # genuinely good run.
     SuricataEngine._assert_rules_loaded(tmp_path / "no.log", "engine started")
+
+
+_NOTICE_LOG = (
+    "#separator \\x09\n"
+    "#path\tnotice\n"
+    "#fields\tts\tuid\tid.orig_h\tnote\tmsg\n"
+    "#types\ttime\tstring\taddr\tenum\tstring\n"
+    "1700000000.000000\tCabc\t10.20.30.40\tNetDetect::Beaconing\tperiodic\n"
+    "1700000123.000000\tCdef\t10.20.30.41\tNetDetect::Beaconing\tperiodic\n"
+)
+
+
+def test_parse_notices_reads_note_column(tmp_path):
+    log = tmp_path / "notice.log"
+    log.write_text(_NOTICE_LOG, encoding="utf-8")
+    result = ZeekEngine._parse_notices(log)
+    assert result.signals == frozenset({"NetDetect::Beaconing"})
+    assert result.fired("NetDetect::Beaconing")
+
+
+def test_parse_notices_absent_log_means_clean(tmp_path):
+    result = ZeekEngine._parse_notices(tmp_path / "notice.log")
+    assert result.signals == frozenset()

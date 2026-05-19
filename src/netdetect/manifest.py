@@ -1,9 +1,11 @@
 """Typed view over detections.yaml.
 
-Every path in the manifest is resolved and then checked to live inside the
-repository root before it is ever handed to a subprocess. A manifest is
-checked-in data, but treating it as untrusted input costs almost nothing and
-removes a whole class of "the YAML pointed at /etc/..." surprises.
+A detection names an engine, the source that engine runs (a Suricata rule
+file or a Zeek script), and the single signal that proves it: a sid for
+Suricata, a notice name for Zeek. Every path is resolved and confined to the
+repository before it is handed to a subprocess. The manifest is checked-in
+data, but treating it as untrusted input costs almost nothing and removes a
+whole class of "the YAML pointed at /etc/..." surprises.
 """
 
 from __future__ import annotations
@@ -19,6 +21,11 @@ import yaml
 # software (S0154), groups (G0016), mitigations (M1031). A typo here would
 # otherwise sail through into the docs as a real-looking mapping.
 _ATTACK_ID_RE = re.compile(r"^(T\d{4}(\.\d{3})?|TA\d{4}|S\d{4}|G\d{4}|M\d{4})$")
+
+
+class EngineKind(StrEnum):
+    SURICATA = "suricata"
+    ZEEK = "zeek"
 
 
 class Expect(StrEnum):
@@ -44,8 +51,9 @@ class Fixture:
 class Detection:
     id: str
     title: str
-    rule_file: Path
-    sid: int
+    engine: EngineKind
+    source: Path
+    signal: str
     attack: tuple[str, ...]
     fixtures: tuple[Fixture, ...]
 
@@ -83,6 +91,24 @@ def _require_str(mapping: dict[str, object], key: str, ctx: str) -> str:
     return value
 
 
+def _parse_suricata(root: Path, entry: dict[str, object], ctx: str) -> tuple[Path, str]:
+    sid = _require(entry, "sid", ctx)
+    if not isinstance(sid, int) or sid <= 0:
+        raise ManifestError(f"{ctx}: sid must be a positive integer")
+    source = _contained_path(root, _require(entry, "rule_file", ctx), f"{ctx}.rule_file")
+    if f"sid:{sid};" not in source.read_text(encoding="utf-8"):
+        raise ManifestError(f"{ctx}: sid {sid} not found in {source.name}")
+    return source, str(sid)
+
+
+def _parse_zeek(root: Path, entry: dict[str, object], ctx: str) -> tuple[Path, str]:
+    notice = _require_str(entry, "notice", ctx)
+    source = _contained_path(root, _require(entry, "script", ctx), f"{ctx}.script")
+    if notice not in source.read_text(encoding="utf-8"):
+        raise ManifestError(f"{ctx}: notice {notice!r} not referenced in {source.name}")
+    return source, notice
+
+
 def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
     root = root.resolve()
     manifest_path = manifest_path or (root / "detections.yaml")
@@ -96,19 +122,27 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
     if not isinstance(doc, dict) or "detections" not in doc:
         raise ManifestError("manifest must be a mapping with a 'detections' list")
 
-    seen_sids: set[int] = set()
+    seen_signals: set[tuple[str, str]] = set()
     detections: list[Detection] = []
     for index, entry in enumerate(doc["detections"]):
         ctx = f"detections[{index}]"
         if not isinstance(entry, dict):
             raise ManifestError(f"{ctx}: each detection must be a mapping")
 
-        sid = _require(entry, "sid", ctx)
-        if not isinstance(sid, int) or sid <= 0:
-            raise ManifestError(f"{ctx}: sid must be a positive integer")
-        if sid in seen_sids:
-            raise ManifestError(f"{ctx}: duplicate sid {sid}")
-        seen_sids.add(sid)
+        try:
+            engine = EngineKind(entry.get("engine", "suricata"))
+        except ValueError as exc:
+            raise ManifestError(f"{ctx}: engine must be 'suricata' or 'zeek'") from exc
+
+        if engine is EngineKind.SURICATA:
+            source, signal = _parse_suricata(root, entry, ctx)
+        else:
+            source, signal = _parse_zeek(root, entry, ctx)
+
+        key = (engine.value, signal)
+        if key in seen_signals:
+            raise ManifestError(f"{ctx}: duplicate {engine} signal {signal}")
+        seen_signals.add(key)
 
         attack = _require(entry, "attack", ctx)
         if not isinstance(attack, list) or not attack:
@@ -120,7 +154,6 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
         fixtures_raw = _require(entry, "fixtures", ctx)
         if not isinstance(fixtures_raw, list) or not fixtures_raw:
             raise ManifestError(f"{ctx}: fixtures must be a non-empty list")
-
         fixtures: list[Fixture] = []
         for fx_index, fx in enumerate(fixtures_raw):
             fx_ctx = f"{ctx}.fixtures[{fx_index}]"
@@ -137,10 +170,9 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
             Detection(
                 id=str(_require(entry, "id", ctx)),
                 title=str(_require(entry, "title", ctx)),
-                rule_file=_contained_path(
-                    root, _require(entry, "rule_file", ctx), f"{ctx}.rule_file"
-                ),
-                sid=sid,
+                engine=engine,
+                source=source,
+                signal=signal,
                 attack=tuple(attack),
                 fixtures=tuple(fixtures),
             )

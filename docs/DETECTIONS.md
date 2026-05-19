@@ -62,3 +62,29 @@ under the threshold. Tunnels riding ICMP types other than echo.
 send large echo requests. In production pair this with destination rarity and
 rate, since a real tunnel produces a sustained stream to one host rather than
 an occasional large probe.
+
+## periodic-beaconing (Zeek notice `NetDetect::Beaconing`)
+
+**ATT&CK:** T1071.001 Application Layer Protocol: Web Protocols
+
+**Logic.** This is the behavioural one. The Zeek script records the start
+time of every connection per source/destination pair. At the end of the
+capture it takes the gaps between consecutive connections for each pair and
+computes the coefficient of variation (standard deviation over mean). A human
+browses in bursts and idles unpredictably, so the gaps vary wildly and the
+coefficient is large. An implant checking in on a timer produces gaps that
+barely move. Over enough connections (default 6) with a tight enough spread
+(default coefficient under 0.10) the script raises a notice. It never inspects
+payload, so it works on encrypted C2.
+
+**Misses.** Jittered beacons are the explicit counter: randomising the sleep
+widens the spread on purpose, and a wide enough jitter slips under the
+threshold. Very long sleep intervals need a capture long enough to collect
+the minimum number of samples. A beacon that varies its destination every
+check-in never accumulates samples against one pair.
+
+**False positives.** Anything that legitimately polls on a fixed timer:
+software update checks, NTP, monitoring agents, some pull-based CI. In
+production this wants an allowlist of known schedulers and pairing with
+destination reputation. It is a strong lead on *unexplained* regularity, not
+a verdict on regularity itself.

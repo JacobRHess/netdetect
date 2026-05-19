@@ -15,12 +15,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
+  # Everything that needs no detection engine: lint, types, the manifest and
+  # report unit tests, and the two reproducibility gates. Fast, and it fails
+  # before the heavier job spends time installing Suricata and Zeek.
+  static:
     runs-on: ubuntu-latest
     steps:
       # Third-party actions are pinned to a full commit SHA, not a moving
       # tag, so a compromised or retagged release cannot change what runs.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+      - run: uv sync --extra dev
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Type-check
+        run: uv run mypy
+      - name: Fixtures are reproducible
+        run: |
+          uv run python -m fixtures.generate
+          git diff --exit-code -- fixtures/pcaps \
+            || (echo "::error::fixtures drifted from generate.py" && exit 1)
+      - name: ATT&CK doc is generated, not hand-edited
+        run: |
+          uv run python -m netdetect.attackdoc > docs/ATTACK.md
+          git diff --exit-code -- docs/ATTACK.md \
+            || (echo "::error::docs/ATTACK.md drifted from the manifest" && exit 1)
+      - name: Unit tests
+        run: uv run pytest -q
+
+  # Both engines installed: every detection is really replayed (nothing
+  # skips), and the same run produces the HTML report as a build artifact.
+  validate:
+    runs-on: ubuntu-latest
+    needs: static
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+      - run: uv sync --extra dev
 
       - name: Install Suricata
         run: |
@@ -28,32 +61,30 @@ jobs:
           sudo apt-get install -y --no-install-recommends suricata
           suricata -V
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
-
-      - name: Sync dependencies
-        # uv reads .python-version and fetches 3.12 if the runner lacks it.
-        run: uv sync --extra dev
-
-      - name: Lint
+      - name: Install Zeek
         run: |
-          uv run ruff check .
-          uv run ruff format --check .
+          echo 'deb http://download.opensuse.org/repositories/security:/zeek/xUbuntu_24.04/ /' \
+            | sudo tee /etc/apt/sources.list.d/zeek.list
+          curl -fsSL https://download.opensuse.org/repositories/security:zeek/xUbuntu_24.04/Release.key \
+            | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/zeek.gpg > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y zeek
+          echo "/opt/zeek/bin" >> "$GITHUB_PATH"
 
-      - name: Type-check
-        run: uv run mypy
-
-      - name: Fixtures are reproducible
+      - name: Confirm both engines are on PATH
         run: |
-          uv run python -m fixtures.generate
-          git diff --exit-code -- fixtures/pcaps \
-            || (echo "::error::fixtures drifted from generate.py" && exit 1)
+          suricata -V
+          zeek --version
 
-      - name: ATT&CK doc is generated, not hand-edited
-        run: |
-          uv run python -m netdetect.attackdoc > docs/ATTACK.md
-          git diff --exit-code -- docs/ATTACK.md \
-            || (echo "::error::docs/ATTACK.md drifted from the manifest" && exit 1)
-
-      - name: Replay every fixture through Suricata
+      - name: Replay every fixture through its engine
         run: uv run pytest -v
+
+      - name: Build the HTML report
+        run: uv run netdetect report --out report.html
+
+      - name: Upload the report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: netdetect-report
+          path: report.html
+          if-no-files-found: error
