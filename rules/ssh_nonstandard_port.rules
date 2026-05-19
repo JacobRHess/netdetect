@@ -1,0 +1,10 @@
+# T1571 Non-Standard Port
+# T1572 Protocol Tunneling
+#
+# Operators relocate SSH onto a high port to dodge port-22 monitoring. The
+# protocol gives itself away in the first thing the server says: an
+# SSH-2.0-... banner before any payload. By excluding the common SSH ports
+# (22 and 2222) on the server side we get a high-confidence "SSH where it
+# should not be". Honeypots on odd ports will trip this on purpose, which is
+# fine; that is what they are for. See docs/DETECTIONS.md.
+alert tcp any ![22,2222] -> any any (msg:"NETDETECT SSH banner on non-standard server port"; flow:established,from_server; content:"SSH-2.0"; depth:7; reference:url,attack.mitre.org/techniques/T1571/; classtype:bad-unknown; sid:9000004; rev:1; metadata:attack T1571, attack T1572, mitre_tactic_id TA0011, mitre_technique_id T1571, signature_severity Major, deployment Perimeter, created_at 2026_05_19, updated_at 2026_05_19;)

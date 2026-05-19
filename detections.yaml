@@ -48,3 +48,38 @@ detections:
         expect: alert
       - pcap: fixtures/pcaps/beaconing.benign.pcap
         expect: clean
+
+  - id: nxdomain-burst
+    title: Burst of NXDOMAIN lookups from one host (DGA fingerprint)
+    engine: zeek
+    script: rules/zeek/nxdomain_burst.zeek
+    notice: NetDetect::NXDOMAINBurst
+    attack: [T1568.002, T1071.004]
+    fixtures:
+      - pcap: fixtures/pcaps/nxdomain_burst.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/nxdomain_burst.benign.pcap
+        expect: clean
+
+  - id: ssh-nonstandard-port
+    title: SSH server banner on a port other than 22 or 2222
+    rule_file: rules/ssh_nonstandard_port.rules
+    sid: 9000004
+    attack: [T1571, T1572]
+    fixtures:
+      - pcap: fixtures/pcaps/ssh_nonstandard.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/ssh_nonstandard.benign.pcap
+        expect: clean
+
+  - id: large-long-flow
+    title: Long-running connection that also moves real outbound volume
+    engine: zeek
+    script: rules/zeek/large_long_flow.zeek
+    notice: NetDetect::LargeLongFlow
+    attack: [T1041]
+    fixtures:
+      - pcap: fixtures/pcaps/large_long_flow.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/large_long_flow.benign.pcap
+        expect: clean

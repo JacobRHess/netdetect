@@ -10,20 +10,22 @@ starts matching everything, fails the build instead of failing in production.
 
 ## What is here
 
-Four detections across two engines, each mapped to MITRE ATT&CK, each with a
-true-positive and a true-negative fixture:
+Seven detections across two engines, each mapped to MITRE ATT&CK, each with
+a true-positive and a true-negative fixture:
 
 | ID | Detection | Engine | ATT&CK |
 |----|-----------|--------|--------|
 | `dns-tunneling` | Oversized high-entropy DNS query label | Suricata | T1048.003, T1071.004 |
 | `cobalt-strike-http` | Cobalt Strike default Malleable C2 HTTP profile | Suricata | T1071.001, S0154 |
 | `icmp-tunnel` | Oversized ICMP echo request | Suricata | T1095, T1572 |
+| `ssh-nonstandard-port` | SSH server banner on a port other than 22 or 2222 | Suricata | T1571, T1572 |
 | `periodic-beaconing` | Periodic C2 check-in from connection-timing regularity | Zeek | T1071.001 |
+| `nxdomain-burst` | NXDOMAIN flood from one source (DGA fingerprint) | Zeek | T1568.002, T1071.004 |
+| `large-long-flow` | Connection that runs long *and* moves real outbound volume | Zeek | T1041 |
 
-The first three are signatures: they match what something *is*. The Zeek one
-is behavioural: it matches what a beacon *does*, by measuring how regular the
-gaps between connections are. Different engines for different jobs, one
-validation contract over both.
+The Suricata rules match what something *is*. The Zeek scripts match what
+something *does*: timing regularity, lookup failure rate, flow shape.
+Different engines for different jobs, one validation contract over both.
 
 `docs/DETECTIONS.md` explains the logic behind each one and, more importantly,
 what each one misses. Those blind spots are deliberate and documented, not
@@ -100,8 +102,10 @@ long enough capture to gather samples. Every one of those limits is written
 down per detection in `docs/DETECTIONS.md`. Knowing where a detection ends
 matters as much as knowing where it fires.
 
-The honest gap now is breadth, not depth: four detections is a demonstration
-of method, not kill-chain coverage.
+Seven detections is still a sample, not full kill-chain coverage. The point
+is that the substrate is solid: adding a detection is a small, well-defined
+change, and the validation that follows it through to CI is the same every
+time.
 
 ## Adding a detection
 
