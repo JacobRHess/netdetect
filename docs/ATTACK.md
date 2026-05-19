@@ -15,3 +15,8 @@ uv run python -m netdetect.attackdoc > docs/ATTACK.md
 | T1095 | Non-Application Layer Protocol | icmp-tunnel | suricata | 9000003 |
 | T1572 | Protocol Tunneling | icmp-tunnel | suricata | 9000003 |
 | T1071.001 | Application Layer Protocol: Web Protocols | periodic-beaconing | zeek | NetDetect::Beaconing |
+| T1568.002 | Dynamic Resolution: Domain Generation Algorithms | nxdomain-burst | zeek | NetDetect::NXDOMAINBurst |
+| T1071.004 | Application Layer Protocol: DNS | nxdomain-burst | zeek | NetDetect::NXDOMAINBurst |
+| T1571 | Non-Standard Port | ssh-nonstandard-port | suricata | 9000004 |
+| T1572 | Protocol Tunneling | ssh-nonstandard-port | suricata | 9000004 |
+| T1041 | Exfiltration Over C2 Channel | large-long-flow | zeek | NetDetect::LargeLongFlow |

@@ -88,3 +88,60 @@ software update checks, NTP, monitoring agents, some pull-based CI. In
 production this wants an allowlist of known schedulers and pairing with
 destination reputation. It is a strong lead on *unexplained* regularity, not
 a verdict on regularity itself.
+
+## nxdomain-burst (Zeek notice `NetDetect::NXDOMAINBurst`)
+
+**ATT&CK:** T1568.002 Dynamic Resolution: Domain Generation Algorithms,
+T1071.004 Application Layer Protocol: DNS
+
+**Logic.** DGA-driven implants try a stream of algorithmically generated
+hostnames. Most do not exist. The script counts NXDOMAIN responses per
+originating host and notices any source that crosses the threshold (default
+8). It needs no payload inspection and works fine when the resolver is
+internal.
+
+**Misses.** DGAs that cache the resolved name and stop guessing once a
+candidate works. Implants that target a single short-lived domain rather
+than a list. Threshold-evading low-and-slow generation.
+
+**False positives.** Hosts running recursive resolvers; users with broken
+search domains; antivirus or reputation tooling that intentionally fans out
+to many names. In production this wants pairing with parent-domain rarity
+and a per-host baseline.
+
+## ssh-nonstandard-port (sid 9000004)
+
+**ATT&CK:** T1571 Non-Standard Port, T1572 Protocol Tunneling
+
+**Logic.** SSH announces itself in the first line the server sends:
+`SSH-2.0-...`. The rule excludes the conventional SSH ports (22 and 2222)
+and matches that banner anywhere else. High confidence because the banner is
+the protocol's own self-identification, not a heuristic.
+
+**Misses.** SSH tunnels wrapped in a TLS outer; SSH after a non-SSH banner
+exchange; ports explicitly added to the exclusion list because they host
+real SSH.
+
+**False positives.** Honeypots and bastions that legitimately publish SSH
+on an alternate port. Both are usually known; allowlisting their dst host
+plus port is the right move in production.
+
+## large-long-flow (Zeek notice `NetDetect::LargeLongFlow`)
+
+**ATT&CK:** T1041 Exfiltration Over C2 Channel
+
+**Logic.** Either dimension alone is normal somewhere on a real network: a
+long-lived management session moves little data, a single big download
+finishes quickly. A connection that runs long *and* moves real outbound
+volume is the staged-exfil shape. The script flags any connection where
+duration and originator bytes both exceed configurable thresholds.
+
+**Misses.** Exfil that is short-lived and fast (single bulk push). Exfil
+fragmented across many connections to many hosts so no one connection
+crosses both thresholds. Any threshold-aware tool that paces itself just
+under the limits.
+
+**False positives.** Legitimate large transfers to one destination: cloud
+backup, video uploads, software-distribution mirrors. Thresholds shipped
+here are deliberately low to keep fixtures small; in production they want
+raising plus destination reputation.

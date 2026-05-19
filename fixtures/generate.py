@@ -19,6 +19,7 @@ from pathlib import Path
 from scapy.all import (
     DNS,
     DNSQR,
+    DNSRR,
     ICMP,
     IP,
     TCP,
@@ -336,6 +337,289 @@ def beaconing_benign() -> list:
     return packets
 
 
+def _dns_pair(
+    qname: str,
+    sport: int,
+    dns_id: int,
+    rcode: int,
+    answer_ip: str | None,
+    start: float,
+) -> list:
+    """One DNS query/response pair as Zeek will see it on the wire."""
+    query = (
+        _l2_client()
+        / IP(src=CLIENT_IP, dst=RESOLVER_IP, id=dns_id, ttl=64)
+        / UDP(sport=sport, dport=53)
+        / DNS(id=dns_id, rd=1, qd=DNSQR(qname=qname, qtype="A"))
+    )
+    answer = (
+        DNSRR(rrname=qname, type="A", rdata=answer_ip, ttl=300) if answer_ip is not None else None
+    )
+    response = (
+        _l2_server()
+        / IP(src=RESOLVER_IP, dst=CLIENT_IP, id=dns_id, ttl=64)
+        / UDP(sport=53, dport=sport)
+        / DNS(
+            id=dns_id,
+            qr=1,
+            rd=1,
+            ra=1,
+            rcode=rcode,
+            qd=DNSQR(qname=qname, qtype="A"),
+            an=answer,
+        )
+    )
+    query.time = start
+    response.time = start + 0.005
+    return [query, response]
+
+
+def nxdomain_burst_alert() -> list:
+    """Twelve dead-end lookups from one host: a DGA fingerprint."""
+    labels = [
+        "a3f2c0",
+        "bc91d8",
+        "ee0014",
+        "9911aa",
+        "5d6e7f",
+        "12abcd",
+        "ff0102",
+        "deadc0",
+        "abc123",
+        "777fed",
+        "0badf0",
+        "01beef",
+    ]
+    packets: list = []
+    for k, label in enumerate(labels):
+        packets += _dns_pair(
+            qname=f"{label}{k:02d}.example-rand.net",
+            sport=50000 + k,
+            dns_id=0x4000 + k,
+            rcode=3,
+            answer_ip=None,
+            start=T0 + k * 0.5,
+        )
+    return packets
+
+
+def nxdomain_burst_benign() -> list:
+    """Three ordinary lookups, all NoError with an answer."""
+    queries = [
+        ("www.example.com", "93.184.216.34"),
+        ("api.example.com", "93.184.216.35"),
+        ("cdn.example.com", "93.184.216.36"),
+    ]
+    packets: list = []
+    for k, (name, ip) in enumerate(queries):
+        packets += _dns_pair(
+            qname=name,
+            sport=51000 + k,
+            dns_id=0x5000 + k,
+            rcode=0,
+            answer_ip=ip,
+            start=T0 + k * 1.0,
+        )
+    return packets
+
+
+def _ssh_session(server_port: int) -> list:
+    """A TCP session whose server side speaks the SSH banner first."""
+    banner = b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5\r\n"
+    sport = 49200
+    isn_c, isn_s = 700_000, 800_000
+
+    flow = [
+        (_l2_client(), CLIENT_IP, SERVER_IP, sport, server_port, "S", isn_c, 0, 1, 0.000, b""),
+        (
+            _l2_server(),
+            SERVER_IP,
+            CLIENT_IP,
+            server_port,
+            sport,
+            "SA",
+            isn_s,
+            isn_c + 1,
+            1,
+            0.001,
+            b"",
+        ),
+        (
+            _l2_client(),
+            CLIENT_IP,
+            SERVER_IP,
+            sport,
+            server_port,
+            "A",
+            isn_c + 1,
+            isn_s + 1,
+            2,
+            0.002,
+            b"",
+        ),
+        (
+            _l2_server(),
+            SERVER_IP,
+            CLIENT_IP,
+            server_port,
+            sport,
+            "PA",
+            isn_s + 1,
+            isn_c + 1,
+            2,
+            0.005,
+            banner,
+        ),
+        (
+            _l2_client(),
+            CLIENT_IP,
+            SERVER_IP,
+            sport,
+            server_port,
+            "A",
+            isn_c + 1,
+            isn_s + 1 + len(banner),
+            3,
+            0.006,
+            b"",
+        ),
+        (
+            _l2_client(),
+            CLIENT_IP,
+            SERVER_IP,
+            sport,
+            server_port,
+            "FA",
+            isn_c + 1,
+            isn_s + 1 + len(banner),
+            4,
+            0.010,
+            b"",
+        ),
+        (
+            _l2_server(),
+            SERVER_IP,
+            CLIENT_IP,
+            server_port,
+            sport,
+            "FA",
+            isn_s + 1 + len(banner),
+            isn_c + 2,
+            3,
+            0.011,
+            b"",
+        ),
+        (
+            _l2_client(),
+            CLIENT_IP,
+            SERVER_IP,
+            sport,
+            server_port,
+            "A",
+            isn_c + 2,
+            isn_s + 2 + len(banner),
+            5,
+            0.012,
+            b"",
+        ),
+    ]
+    out: list = []
+    for eth, src, dst, sp, dp, flags, seq, ack, ip_id, offset, payload in flow:
+        pkt = (
+            eth
+            / IP(src=src, dst=dst, id=ip_id, ttl=64)
+            / TCP(sport=sp, dport=dp, flags=flags, seq=seq, ack=ack, window=64240)
+        )
+        if payload:
+            pkt = pkt / Raw(load=payload)
+        pkt.time = T0 + offset
+        out.append(pkt)
+    return out
+
+
+def ssh_nonstandard_alert() -> list:
+    return _ssh_session(server_port=8443)
+
+
+def ssh_nonstandard_benign() -> list:
+    return _ssh_session(server_port=22)
+
+
+def _bulk_flow(payload_size: int, duration_seconds: float) -> list:
+    """One TCP connection that carries a single large segment then idles
+    before tearing down, so Zeek records both volume and duration."""
+    payload = bytes((i * 31 + 7) % 256 for i in range(payload_size))
+    sport = 49250
+    isn_c, isn_s = 900_000, 1_000_000
+    r = len(payload)
+
+    syn = (
+        _l2_client()
+        / IP(src=CLIENT_IP, dst=SERVER_IP, id=1, ttl=64)
+        / TCP(sport=sport, dport=4443, flags="S", seq=isn_c, window=64240)
+    )
+    synack = (
+        _l2_server()
+        / IP(src=SERVER_IP, dst=CLIENT_IP, id=1, ttl=64)
+        / TCP(sport=4443, dport=sport, flags="SA", seq=isn_s, ack=isn_c + 1, window=65160)
+    )
+    ack = (
+        _l2_client()
+        / IP(src=CLIENT_IP, dst=SERVER_IP, id=2, ttl=64)
+        / TCP(sport=sport, dport=4443, flags="A", seq=isn_c + 1, ack=isn_s + 1, window=64240)
+    )
+    push = (
+        _l2_client()
+        / IP(src=CLIENT_IP, dst=SERVER_IP, id=3, ttl=64)
+        / TCP(sport=sport, dport=4443, flags="PA", seq=isn_c + 1, ack=isn_s + 1, window=64240)
+        / Raw(load=payload)
+    )
+    push_ack = (
+        _l2_server()
+        / IP(src=SERVER_IP, dst=CLIENT_IP, id=2, ttl=64)
+        / TCP(sport=4443, dport=sport, flags="A", seq=isn_s + 1, ack=isn_c + 1 + r, window=65160)
+    )
+    fin_c = (
+        _l2_client()
+        / IP(src=CLIENT_IP, dst=SERVER_IP, id=4, ttl=64)
+        / TCP(sport=sport, dport=4443, flags="FA", seq=isn_c + 1 + r, ack=isn_s + 1, window=64240)
+    )
+    fin_s = (
+        _l2_server()
+        / IP(src=SERVER_IP, dst=CLIENT_IP, id=3, ttl=64)
+        / TCP(
+            sport=4443, dport=sport, flags="FA", seq=isn_s + 1, ack=isn_c + 1 + r + 1, window=65160
+        )
+    )
+    last_ack = (
+        _l2_client()
+        / IP(src=CLIENT_IP, dst=SERVER_IP, id=5, ttl=64)
+        / TCP(
+            sport=sport, dport=4443, flags="A", seq=isn_c + 1 + r + 1, ack=isn_s + 2, window=64240
+        )
+    )
+
+    syn.time = T0 + 0.000
+    synack.time = T0 + 0.001
+    ack.time = T0 + 0.002
+    push.time = T0 + 0.010
+    push_ack.time = T0 + 0.011
+    # The teardown lands after the requested duration. Zeek's c$duration is
+    # last-seen minus first-seen, so this is what dilates the connection.
+    fin_c.time = T0 + duration_seconds
+    fin_s.time = T0 + duration_seconds + 0.001
+    last_ack.time = T0 + duration_seconds + 0.002
+    return [syn, synack, ack, push, push_ack, fin_c, fin_s, last_ack]
+
+
+def large_long_flow_alert() -> list:
+    return _bulk_flow(payload_size=8000, duration_seconds=15.0)
+
+
+def large_long_flow_benign() -> list:
+    return _bulk_flow(payload_size=200, duration_seconds=0.1)
+
+
 FIXTURES = {
     "dns_tunneling.alert.pcap": dns_tunneling_alert,
     "dns_tunneling.benign.pcap": dns_tunneling_benign,
@@ -345,6 +629,12 @@ FIXTURES = {
     "icmp_tunnel.benign.pcap": icmp_tunnel_benign,
     "beaconing.alert.pcap": beaconing_alert,
     "beaconing.benign.pcap": beaconing_benign,
+    "nxdomain_burst.alert.pcap": nxdomain_burst_alert,
+    "nxdomain_burst.benign.pcap": nxdomain_burst_benign,
+    "ssh_nonstandard.alert.pcap": ssh_nonstandard_alert,
+    "ssh_nonstandard.benign.pcap": ssh_nonstandard_benign,
+    "large_long_flow.alert.pcap": large_long_flow_alert,
+    "large_long_flow.benign.pcap": large_long_flow_benign,
 }
 
 

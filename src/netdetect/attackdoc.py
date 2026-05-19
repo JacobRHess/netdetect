@@ -15,10 +15,13 @@ from netdetect.manifest import load_manifest
 # used in the table are kept here next to the techniques the pack actually
 # claims. Adding a detection that uses a new technique adds a line here.
 TECHNIQUE_NAMES = {
+    "T1041": "Exfiltration Over C2 Channel",
     "T1048.003": "Exfiltration Over Unencrypted Non-C2 Protocol",
     "T1071.001": "Application Layer Protocol: Web Protocols",
     "T1071.004": "Application Layer Protocol: DNS",
     "T1095": "Non-Application Layer Protocol",
+    "T1568.002": "Dynamic Resolution: Domain Generation Algorithms",
+    "T1571": "Non-Standard Port",
     "T1572": "Protocol Tunneling",
     "S0154": "Cobalt Strike",
 }
