@@ -1,0 +1,11 @@
+# T1071.001 Application Layer Protocol: Web Protocols
+# S0154      Cobalt Strike
+#
+# Matches the *default* Cobalt Strike Malleable C2 HTTP GET profile: the
+# /__utm.gif beacon URI, the stock Trident user agent the framework ships
+# with, and a Cookie header (the default profile carries beacon metadata
+# there). All three together is high confidence. Operators routinely change
+# the profile, so a clean run does not mean "no Cobalt Strike", it means "not
+# the out-of-the-box profile". This is a known-bad signature, not a
+# behavioural catch. See docs/DETECTIONS.md.
+alert http any any -> any any (msg:"NETDETECT Cobalt Strike default HTTP GET profile"; flow:established,to_server; http.method; content:"GET"; http.uri; content:"/__utm.gif"; http.user_agent; content:"Mozilla/5.0 (Windows NT 6.1|3B| WOW64|3B| Trident/7.0|3B| rv:11.0) like Gecko"; http.header_names; content:"Cookie"; nocase; classtype:trojan-activity; sid:9000002; rev:1; metadata:attack T1071.001, attack S0154;)

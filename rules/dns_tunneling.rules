@@ -1,0 +1,9 @@
+# T1048.003 Exfiltration Over Unencrypted Non-C2 Protocol
+# T1071.004 Application Layer Protocol: DNS
+#
+# Tunnels and DNS exfil push data out as the query name itself. The tell is a
+# single label far longer than anything a human-named host uses, drawn from a
+# base32/base64/hex alphabet. Legitimate long labels exist (some CDNs, a few
+# DGA-using products), so this is a lead, not a conviction. False-positive
+# notes are in docs/DETECTIONS.md.
+alert dns any any -> any any (msg:"NETDETECT DNS tunneling: oversized high-entropy label"; dns.query; pcre:"/^[A-Za-z0-9+\/=_-]{45,}\./"; classtype:bad-unknown; sid:9000001; rev:1; metadata:attack T1048.003, attack T1071.004;)

@@ -1,0 +1,38 @@
+# Single source of truth. The harness, the CLI, the test suite and the ATT&CK
+# doc are all generated from or checked against this file. Adding a detection
+# means adding an entry here plus a rule and two fixtures - nothing else.
+version: 1
+
+detections:
+  - id: dns-tunneling
+    title: DNS tunneling via an oversized high-entropy query label
+    rule_file: rules/dns_tunneling.rules
+    sid: 9000001
+    attack: [T1048.003, T1071.004]
+    fixtures:
+      - pcap: fixtures/pcaps/dns_tunneling.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/dns_tunneling.benign.pcap
+        expect: clean
+
+  - id: cobalt-strike-http
+    title: Cobalt Strike default Malleable C2 HTTP GET profile
+    rule_file: rules/cobaltstrike_http.rules
+    sid: 9000002
+    attack: [T1071.001, S0154]
+    fixtures:
+      - pcap: fixtures/pcaps/cobaltstrike_http.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/cobaltstrike_http.benign.pcap
+        expect: clean
+
+  - id: icmp-tunnel
+    title: Oversized ICMP echo request consistent with protocol tunneling
+    rule_file: rules/icmp_tunnel.rules
+    sid: 9000003
+    attack: [T1095, T1572]
+    fixtures:
+      - pcap: fixtures/pcaps/icmp_tunnel.alert.pcap
+        expect: alert
+      - pcap: fixtures/pcaps/icmp_tunnel.benign.pcap
+        expect: clean

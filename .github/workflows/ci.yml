@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Suricata
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends suricata
+          suricata -V
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        run: uv sync --extra dev
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Fixtures are reproducible
+        run: |
+          uv run python -m fixtures.generate
+          git diff --exit-code -- fixtures/pcaps \
+            || (echo "::error::fixtures drifted from generate.py" && exit 1)
+
+      - name: Replay every fixture through Suricata
+        run: uv run pytest -v

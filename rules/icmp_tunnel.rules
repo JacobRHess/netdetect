@@ -1,0 +1,10 @@
+# T1095 Non-Application Layer Protocol
+# T1572 Protocol Tunneling
+#
+# A normal echo request carries a small fixed payload (Linux 56 bytes,
+# Windows 32). Carrying a tunnel or staged data inside ICMP needs a much
+# larger payload. An echo request over ~800 bytes is well outside benign
+# behaviour and is the classic Loki/icmptunnel/ptunnel shape. Path-MTU tools
+# and some monitors send large echoes, so pair with destination rarity in
+# production. See docs/DETECTIONS.md.
+alert icmp any any -> any any (msg:"NETDETECT Oversized ICMP echo request (possible tunnel or exfil)"; itype:8; dsize:>800; classtype:bad-unknown; sid:9000003; rev:1; metadata:attack T1095, attack T1572;)
