@@ -12,3 +12,9 @@ eve.json
 suricata.log
 stats.log
 fast.log
+
+# Local-only outputs
+.artifact/
+.coverage
+htmlcov/
+report.html
