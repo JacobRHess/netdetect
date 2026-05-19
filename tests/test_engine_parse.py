@@ -85,3 +85,12 @@ def test_parse_notices_reads_note_column(tmp_path):
 def test_parse_notices_absent_log_means_clean(tmp_path):
     result = ZeekEngine._parse_notices(tmp_path / "notice.log")
     assert result.signals == frozenset()
+
+
+def test_oversized_output_is_rejected(tmp_path, monkeypatch):
+    # Pretend the cap is tiny so the test stays fast.
+    monkeypatch.setattr("netdetect.engine._MAX_OUTPUT_BYTES", 64)
+    eve = tmp_path / "eve.json"
+    eve.write_bytes(b"x" * 256)
+    with pytest.raises(EngineError, match="exceeds cap"):
+        SuricataEngine._parse_eve(eve)
