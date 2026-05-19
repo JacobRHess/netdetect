@@ -7,4 +7,4 @@
 # behaviour and is the classic Loki/icmptunnel/ptunnel shape. Path-MTU tools
 # and some monitors send large echoes, so pair with destination rarity in
 # production. See docs/DETECTIONS.md.
-alert icmp any any -> any any (msg:"NETDETECT Oversized ICMP echo request (possible tunnel or exfil)"; itype:8; dsize:>800; classtype:bad-unknown; sid:9000003; rev:1; metadata:attack T1095, attack T1572;)
+alert icmp any any -> any any (msg:"NETDETECT Oversized ICMP echo request (possible tunnel or exfil)"; itype:8; dsize:>800; reference:url,attack.mitre.org/techniques/T1095/; reference:url,attack.mitre.org/techniques/T1572/; classtype:bad-unknown; sid:9000003; rev:1; metadata:attack T1095, attack T1572, mitre_tactic_id TA0011, mitre_technique_id T1095, mitre_technique_id T1572, signature_severity Major, deployment Perimeter, created_at 2026_05_19, updated_at 2026_05_19;)

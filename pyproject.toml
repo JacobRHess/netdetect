@@ -16,6 +16,8 @@ dev = [
     "scapy==2.5.0",
     "pytest>=8.0",
     "ruff>=0.5",
+    "mypy>=1.10",
+    "types-PyYAML>=6.0",
 ]
 
 [project.scripts]
@@ -35,6 +37,11 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -8,11 +8,17 @@ removes a whole class of "the YAML pointed at /etc/..." surprises.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
 import yaml
+
+# ATT&CK identifiers: techniques (T1071 / T1071.001), tactics (TA0011),
+# software (S0154), groups (G0016), mitigations (M1031). A typo here would
+# otherwise sail through into the docs as a real-looking mapping.
+_ATTACK_ID_RE = re.compile(r"^(T\d{4}(\.\d{3})?|TA\d{4}|S\d{4}|G\d{4}|M\d{4})$")
 
 
 class Expect(StrEnum):
@@ -64,10 +70,17 @@ def _contained_path(root: Path, raw: object, field: str) -> Path:
     return candidate
 
 
-def _require(mapping: dict, key: str, ctx: str) -> object:
+def _require(mapping: dict[str, object], key: str, ctx: str) -> object:
     if key not in mapping:
         raise ManifestError(f"{ctx}: missing required key {key!r}")
     return mapping[key]
+
+
+def _require_str(mapping: dict[str, object], key: str, ctx: str) -> str:
+    value = _require(mapping, key, ctx)
+    if not isinstance(value, str):
+        raise ManifestError(f"{ctx}: {key!r} must be a string, got {type(value).__name__}")
+    return value
 
 
 def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
@@ -98,8 +111,11 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
         seen_sids.add(sid)
 
         attack = _require(entry, "attack", ctx)
-        if not isinstance(attack, list) or not all(isinstance(a, str) for a in attack):
-            raise ManifestError(f"{ctx}: attack must be a list of technique strings")
+        if not isinstance(attack, list) or not attack:
+            raise ManifestError(f"{ctx}: attack must be a non-empty list")
+        for technique in attack:
+            if not isinstance(technique, str) or not _ATTACK_ID_RE.match(technique):
+                raise ManifestError(f"{ctx}: {technique!r} is not a valid ATT&CK identifier")
 
         fixtures_raw = _require(entry, "fixtures", ctx)
         if not isinstance(fixtures_raw, list) or not fixtures_raw:
@@ -111,7 +127,7 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
             if not isinstance(fx, dict):
                 raise ManifestError(f"{fx_ctx}: each fixture must be a mapping")
             try:
-                expect = Expect(_require(fx, "expect", fx_ctx))
+                expect = Expect(_require_str(fx, "expect", fx_ctx))
             except ValueError as exc:
                 raise ManifestError(f"{fx_ctx}: expect must be 'alert' or 'clean'") from exc
             pcap = _contained_path(root, _require(fx, "pcap", fx_ctx), f"{fx_ctx}.pcap")

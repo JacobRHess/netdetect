@@ -62,3 +62,24 @@ def test_path_traversal_in_manifest_is_rejected(tmp_path):
     )
     with pytest.raises(ManifestError, match="outside the repository"):
         load_manifest(tmp_path)
+
+
+def test_malformed_attack_id_is_rejected(tmp_path):
+    (tmp_path / "rules").mkdir()
+    (tmp_path / "r.rules").write_text("alert ip any any -> any any (sid:1;)\n")
+    (tmp_path / "f.pcap").write_bytes(b"\xd4\xc3\xb2\xa1")
+    (tmp_path / "detections.yaml").write_text(
+        "version: 1\n"
+        "detections:\n"
+        "  - id: typo\n"
+        "    title: technique id has a typo\n"
+        "    rule_file: r.rules\n"
+        "    sid: 1\n"
+        "    attack: [T107]\n"
+        "    fixtures:\n"
+        "      - pcap: f.pcap\n"
+        "        expect: alert\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ManifestError, match="not a valid ATT&CK identifier"):
+        load_manifest(tmp_path)
