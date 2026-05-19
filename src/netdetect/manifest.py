@@ -22,6 +22,11 @@ import yaml
 # otherwise sail through into the docs as a real-looking mapping.
 _ATTACK_ID_RE = re.compile(r"^(T\d{4}(\.\d{3})?|TA\d{4}|S\d{4}|G\d{4}|M\d{4})$")
 
+# Hard cap on detections.yaml size. A 1 MB manifest is already absurdly
+# large; anything past this is almost certainly a bug or an attack on the
+# YAML parser rather than real configuration.
+_MANIFEST_MAX_BYTES = 1 * 1024 * 1024
+
 
 class EngineKind(StrEnum):
     SURICATA = "suricata"
@@ -96,7 +101,10 @@ def _parse_suricata(root: Path, entry: dict[str, object], ctx: str) -> tuple[Pat
     if not isinstance(sid, int) or sid <= 0:
         raise ManifestError(f"{ctx}: sid must be a positive integer")
     source = _contained_path(root, _require(entry, "rule_file", ctx), f"{ctx}.rule_file")
-    if f"sid:{sid};" not in source.read_text(encoding="utf-8"):
+    # ET-style rules sometimes write `sid: 1000;` with a space; tolerate that
+    # without losing the trailing-semicolon anchor that stops sid 1 from
+    # matching sid 10 by accident.
+    if not re.search(rf"\bsid:\s*{sid}\s*;", source.read_text(encoding="utf-8")):
         raise ManifestError(f"{ctx}: sid {sid} not found in {source.name}")
     return source, str(sid)
 
@@ -113,9 +121,13 @@ def load_manifest(root: Path, manifest_path: Path | None = None) -> Manifest:
     root = root.resolve()
     manifest_path = manifest_path or (root / "detections.yaml")
     try:
-        doc = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        size = manifest_path.stat().st_size
     except FileNotFoundError as exc:
         raise ManifestError(f"manifest not found: {manifest_path}") from exc
+    if size > _MANIFEST_MAX_BYTES:
+        raise ManifestError(f"manifest is {size} bytes, exceeds cap of {_MANIFEST_MAX_BYTES}")
+    try:
+        doc = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ManifestError(f"manifest is not valid YAML: {exc}") from exc
 

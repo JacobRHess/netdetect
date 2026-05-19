@@ -109,8 +109,11 @@ def _cmd_report(root: Path, out: Path) -> int:
             verdict = evaluate(detection, fixture, engine)
             results[key] = CellResult(verdict.passed, verdict.detail)
         except EngineError as exc:
+            # Surface failures to the operator too, not only into the report.
+            print(f"ERROR {detection.id} / {fixture.name}: {exc}", file=sys.stderr)
             results[key] = CellResult(False, str(exc))
 
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(manifest, results), encoding="utf-8")
     print(f"wrote {out}")
     return 0

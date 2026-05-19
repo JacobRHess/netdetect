@@ -78,10 +78,10 @@ source = ["src/netdetect"]
 [tool.coverage.report]
 show_missing = true
 skip_covered = false
-# The CLI is an integration-style entry point exercised by hand; the
-# engines are exercised by CI replays in their own jobs. The pure-logic
-# modules are what this gate is for.
-omit = ["src/netdetect/cli.py", "src/netdetect/engine.py"]
+# Engine wrappers are exercised by the CI replay job against real Suricata
+# and Zeek; mocking them out to chase a unit-coverage number here would
+# just hide failures behind the mock. Everything else is in the gate.
+omit = ["src/netdetect/engine.py"]
 fail_under = 90
 
 [tool.pytest.ini_options]

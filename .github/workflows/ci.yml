@@ -30,7 +30,9 @@ jobs:
         # pyproject.toml drift apart, this step fails loudly.
         run: uv sync --extra dev --frozen
       - name: Lint
+        shell: bash
         run: |
+          set -euo pipefail
           uv run ruff check .
           uv run ruff format --check .
       - name: Type-check
@@ -49,12 +51,16 @@ jobs:
         # scapy ships a fix.
         run: uv run pip-audit --skip-editable --ignore-vuln GHSA-cq46-m9x9-j8w2
       - name: Fixtures are reproducible
+        shell: bash
         run: |
+          set -euo pipefail
           uv run python -m fixtures.generate
           git diff --exit-code -- fixtures/pcaps \
             || (echo "::error::fixtures drifted from generate.py" && exit 1)
       - name: ATT&CK doc is generated, not hand-edited
+        shell: bash
         run: |
+          set -euo pipefail
           uv run python -m netdetect.attackdoc > docs/ATTACK.md
           git diff --exit-code -- docs/ATTACK.md \
             || (echo "::error::docs/ATTACK.md drifted from the manifest" && exit 1)
@@ -73,13 +79,20 @@ jobs:
       - run: uv sync --extra dev --frozen
 
       - name: Install Suricata
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends suricata
           suricata -V
 
       - name: Install Zeek
+        shell: bash
+        # pipefail matters here: each of the piped curl/gpg/tee calls
+        # must succeed, otherwise we end up with an empty key file and
+        # apt-get update fails confusingly later.
         run: |
+          set -euo pipefail
           echo 'deb http://download.opensuse.org/repositories/security:/zeek/xUbuntu_24.04/ /' \
             | sudo tee /etc/apt/sources.list.d/zeek.list
           curl -fsSL https://download.opensuse.org/repositories/security:zeek/xUbuntu_24.04/Release.key \
@@ -89,13 +102,16 @@ jobs:
           echo "/opt/zeek/bin" >> "$GITHUB_PATH"
 
       - name: Confirm both engines are on PATH
+        shell: bash
         run: |
+          set -euo pipefail
           suricata -V
           zeek --version
 
       - name: Syntax-check every rule and script
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           for rule in rules/*.rules; do
             echo "suricata -T $rule"
             suricata -T -S "$rule" -l /tmp >/dev/null
