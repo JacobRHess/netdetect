@@ -53,8 +53,10 @@ def test_list_prints_every_detection(capsys):
         assert ident in out
 
 
-def test_run_exits_2_when_no_engine_installed(capsys):
-    # No suricata or zeek on the runner. The CLI should say so and return 2.
+def test_run_exits_2_when_no_engine_installed(monkeypatch, capsys):
+    # Force the no-engine path so this works regardless of whether the test
+    # host has Suricata/Zeek installed.
+    monkeypatch.setattr(cli, "_available_engines", dict)
     code = cli.main(["run"])
     assert code == 2
     assert "no engine on PATH" in capsys.readouterr().err
