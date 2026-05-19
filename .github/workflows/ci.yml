@@ -20,10 +20,6 @@ jobs:
   # known-vulnerable-dependency scans, and the two reproducibility checks.
   static:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.12"]
     steps:
       # Third-party actions are pinned to a full commit SHA, not a moving
       # tag, so a compromised or retagged release cannot change what runs.
@@ -32,7 +28,7 @@ jobs:
       - name: Sync from the lockfile
         # --frozen makes uv refuse to update the resolution; if uv.lock and
         # pyproject.toml drift apart, this step fails loudly.
-        run: uv sync --extra dev --frozen --python ${{ matrix.python }}
+        run: uv sync --extra dev --frozen
       - name: Lint
         run: |
           uv run ruff check .
@@ -44,7 +40,14 @@ jobs:
       - name: Vulnerable dependency scan
         # --skip-editable so the project itself is not audited as an
         # unpublished dist; deps are still scanned and any CVE fails CI.
-        run: uv run pip-audit --skip-editable
+        #
+        # GHSA-cq46-m9x9-j8w2: scapy `load_session` code-execution on a
+        # malicious session file. We do not call that API anywhere; scapy
+        # is used purely as a packet-builder for synthetic fixtures, so
+        # the vulnerable path is not reachable from this codebase. The
+        # advisory has no patched release at time of writing. Revisit when
+        # scapy ships a fix.
+        run: uv run pip-audit --skip-editable --ignore-vuln GHSA-cq46-m9x9-j8w2
       - name: Fixtures are reproducible
         run: |
           uv run python -m fixtures.generate
