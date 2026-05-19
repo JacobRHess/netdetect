@@ -55,7 +55,10 @@ border-top:1px solid var(--line);padding-top:14px}"""
 
 
 def _pill(cell: CellResult) -> str:
-    tip = html.escape(cell.detail, quote=True)
+    # Engine error messages can carry newlines (truncated stderr). They look
+    # broken inside a title attribute, so collapse to a single line.
+    flat = " ".join(cell.detail.split())
+    tip = html.escape(flat, quote=True)
     if cell.passed is None:
         return f'<span class="pill skip" title="{tip}">not evaluated</span>'
     cls, label = ("pass", "PASS") if cell.passed else ("fail", "FAIL")
