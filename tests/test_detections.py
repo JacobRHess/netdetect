@@ -1,9 +1,9 @@
 """The point of the repository: replay every fixture through the engine its
 detection names, and assert the verdict the manifest claims.
 
-Each case skips when its engine is absent, so local and Windows machines stay
-green. CI installs Suricata in one job and Zeek in another, so across CI every
-case is really executed - nothing is skipped where it matters.
+Cases whose engine is absent are skipped so local and Windows machines stay
+green. The CI validate job installs both Suricata and Zeek, so in CI every
+case is really executed and nothing is skipped where it matters.
 """
 
 from __future__ import annotations

@@ -15,9 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Everything that needs no detection engine. Runs on both supported Python
-  # versions so we catch a regression on either; gates lint, types, coverage,
+  # Everything that needs no detection engine: lint, types, coverage,
   # known-vulnerable-dependency scans, and the two reproducibility checks.
+  # Fast, and it fails before the heavier job spends time installing engines.
   static:
     runs-on: ubuntu-latest
     steps:

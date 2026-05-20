@@ -13,7 +13,6 @@ import pytest
 from netdetect.engine import EngineError, SuricataEngine, ZeekEngine
 
 ALERT = {"event_type": "alert", "alert": {"signature_id": 9000001}}
-ALERT_DUP = {"event_type": "alert", "alert": {"signature_id": 9000001}}
 ALERT_OTHER = {"event_type": "alert", "alert": {"signature_id": 42}}
 FLOW = {"event_type": "flow", "flow": {"pkts_toserver": 3}}
 
@@ -26,7 +25,9 @@ def _write_eve(path: Path, records: list) -> Path:
 
 
 def test_parse_eve_collects_alert_sids_and_skips_noise(tmp_path):
-    eve = _write_eve(tmp_path / "eve.json", [FLOW, ALERT, ALERT_OTHER, ALERT_DUP])
+    # Two ALERTs with the same sid prove dedup; ALERT_OTHER proves separate
+    # sids land separately; FLOW proves non-alert events are skipped.
+    eve = _write_eve(tmp_path / "eve.json", [FLOW, ALERT, ALERT_OTHER, ALERT])
     result = SuricataEngine._parse_eve(eve)
     assert result.signals == frozenset({"9000001", "42"})
     assert result.fired("9000001")
