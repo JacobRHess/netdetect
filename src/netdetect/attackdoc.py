@@ -1,8 +1,9 @@
 """Render docs/ATTACK.md from the manifest so the table cannot lie.
 
-The mapping in the docs is generated, never hand-maintained. `python -m
-netdetect.attackdoc` prints the file; CI could diff it the same way it diffs
-the fixtures if that table ever drifts.
+The mapping in the docs is generated, not hand-maintained. `python -m
+netdetect.attackdoc` prints the file; CI diffs the result against the
+committed copy on every push, so the ATT&CK table cannot drift away from
+the manifest.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ def render(root: Path) -> str:
         {t for det in manifest.detections for t in det.attack if t not in TECHNIQUE_NAMES}
     )
     if missing:
-        raise KeyError(
+        raise ValueError(
             f"no ATT&CK name on file for {missing}; add them to TECHNIQUE_NAMES "
             f"so the table cannot ship a blank cell"
         )

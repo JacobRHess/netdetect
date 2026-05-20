@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from netdetect.engine import Engine, ReplayResult
+from netdetect.engine import Engine
 from netdetect.manifest import Detection, Expect, Fixture
 
 
@@ -26,7 +26,7 @@ class Verdict:
 
 
 def evaluate(detection: Detection, fixture: Fixture, engine: Engine) -> Verdict:
-    result: ReplayResult = engine.replay(fixture.pcap, detection.source)
+    result = engine.replay(fixture.pcap, detection.source)
     fired = result.fired(detection.signal)
 
     if fixture.expect is Expect.ALERT:

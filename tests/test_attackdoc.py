@@ -43,5 +43,5 @@ def test_render_refuses_unmapped_technique(tmp_path):
         "        expect: alert\n",
         encoding="utf-8",
     )
-    with pytest.raises(KeyError, match="no ATT&CK name on file"):
+    with pytest.raises(ValueError, match="no ATT&CK name on file"):
         render(tmp_path)

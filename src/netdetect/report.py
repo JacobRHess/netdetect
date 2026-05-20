@@ -69,10 +69,7 @@ def _card(detection: Detection, results: Results) -> str:
     chips = "".join(f'<span class="chip">{html.escape(a)}</span>' for a in detection.attack)
     rows = []
     for fx in detection.fixtures:
-        cell = results.get(
-            (detection.id, fx.name),
-            CellResult(None, "not run"),
-        )
+        cell = results.get((detection.id, fx.name), CellResult(None, "not run"))
         rows.append(
             f'<div class="fx"><code>{html.escape(fx.name)}</code>'
             f"<span>expect {html.escape(fx.expect.value)} &middot; "
@@ -84,31 +81,25 @@ def _card(detection: Detection, results: Results) -> str:
         f'<p class="meta"><span class="eng">{html.escape(detection.engine.value)}'
         f"</span> &middot; {html.escape(detection.id)} &middot; "
         f"signal <code>{html.escape(detection.signal)}</code> &middot; "
-        f"<code>{html.escape(str(detection.source.name))}</code></p>"
+        f"<code>{html.escape(detection.source.name)}</code></p>"
         f"<div>{chips}</div>" + "".join(rows) + "</div>"
     )
 
 
 def render(manifest: Manifest, results: Results) -> str:
     cards = "\n".join(_card(d, results) for d in manifest.detections)
-
-    evaluated = [
-        results[(d.id, f.name)]
-        for d in manifest.detections
-        for f in d.fixtures
-        if (d.id, f.name) in results and results[(d.id, f.name)].passed is not None
-    ]
-    passed = sum(1 for c in evaluated if c.passed)
-    failed = sum(1 for c in evaluated if c.passed is False)
-    total_cases = sum(len(d.fixtures) for d in manifest.detections)
-    skipped = total_cases - len(evaluated)
+    total = sum(len(d.fixtures) for d in manifest.detections)
+    evaluated = [r for r in results.values() if r.passed is not None]
+    passed = sum(1 for r in evaluated if r.passed)
+    failed = len(evaluated) - passed
+    skipped = total - len(evaluated)
 
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>netdetect &mdash; validation report</title>
+<title>netdetect validation report</title>
 <style>{_CSS}</style>
 </head>
 <body>
